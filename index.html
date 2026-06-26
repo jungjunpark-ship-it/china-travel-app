@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>중국 여행 맛집 찾기</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      background: #d32f2f;
+      color: white;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+      z-index: 10;
+    }
+
+    header h1 { font-size: 18px; font-weight: 600; }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      padding: 10px 12px;
+      background: #fff;
+      border-bottom: 1px solid #e0e0e0;
+      flex-wrap: wrap;
+      z-index: 10;
+    }
+
+    .controls select, .controls button {
+      padding: 8px 14px;
+      border-radius: 20px;
+      border: 1px solid #ccc;
+      font-size: 14px;
+      cursor: pointer;
+      background: #fff;
+    }
+
+    .controls button {
+      background: #d32f2f;
+      color: white;
+      border: none;
+      font-weight: 600;
+    }
+
+    .controls button:hover { background: #b71c1c; }
+
+    .main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    #map { flex: 1; min-height: 0; }
+
+    #panel {
+      width: 320px;
+      overflow-y: auto;
+      border-left: 1px solid #e0e0e0;
+      background: #fafafa;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #panel-title {
+      padding: 12px 14px;
+      font-weight: 600;
+      font-size: 14px;
+      color: #555;
+      border-bottom: 1px solid #e0e0e0;
+      background: #fff;
+    }
+
+    .place-card {
+      background: #fff;
+      margin: 8px 10px;
+      border-radius: 10px;
+      padding: 12px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+      cursor: pointer;
+      transition: box-shadow 0.2s;
+    }
+
+    .place-card:hover { box-shadow: 0 3px 10px rgba(0,0,0,0.15); }
+    .place-card.selected { border: 2px solid #d32f2f; }
+
+    .place-card h3 { font-size: 14px; margin-bottom: 4px; }
+
+    .place-card .rating {
+      font-size: 13px;
+      color: #f57c00;
+      margin-bottom: 4px;
+    }
+
+    .place-card .info {
+      font-size: 12px;
+      color: #777;
+      line-height: 1.5;
+    }
+
+    .place-card .open {
+      display: inline-block;
+      margin-top: 6px;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-weight: 600;
+    }
+    .open.yes { background: #e8f5e9; color: #2e7d32; }
+    .open.no  { background: #ffebee; color: #c62828; }
+
+    #status {
+      padding: 12px;
+      font-size: 13px;
+      color: #888;
+      text-align: center;
+    }
+
+    @media (max-width: 640px) {
+      .main { flex-direction: column; }
+      #map { height: 55dvh; }
+      #panel { width: 100%; border-left: none; border-top: 1px solid #e0e0e0; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <span style="font-size:24px">🇨🇳</span>
+  <h1>중국 여행 맛집 찾기</h1>
+</header>
+
+<div class="controls">
+  <select id="type-select">
+    <option value="restaurant">🍽️ 식당 전체</option>
+    <option value="chinese_restaurant">🥢 중식당</option>
+    <option value="cafe">☕ 카페</option>
+    <option value="bakery">🥐 베이커리</option>
+    <option value="bar">🍺 바 / 주점</option>
+    <option value="tourist_attraction">🏯 관광지</option>
+    <option value="museum">🏛️ 박물관</option>
+    <option value="park">🌿 공원</option>
+    <option value="shopping_mall">🛍️ 쇼핑몰</option>
+  </select>
+  <select id="radius-select">
+    <option value="500">반경 500m</option>
+    <option value="1000" selected>반경 1km</option>
+    <option value="2000">반경 2km</option>
+    <option value="5000">반경 5km</option>
+  </select>
+  <button id="search-btn">📍 내 주변 검색</button>
+</div>
+
+<div class="main">
+  <div id="map"></div>
+  <div id="panel">
+    <div id="panel-title">검색 결과</div>
+    <div id="status">위치를 찾은 뒤 검색 버튼을 누르세요</div>
+    <div id="results"></div>
+  </div>
+</div>
+
+<script>
+  let map, service, infoWindow;
+  let markers = [];
+  let selectedCard = null;
+
+  function initMap() {
+    map = new google.maps.Map(document.getElementById("map"), {
+      center: { lat: 39.9042, lng: 116.4074 }, // 베이징 기본값
+      zoom: 15,
+      mapTypeControl: false,
+      streetViewControl: false,
+      fullscreenControl: false,
+    });
+
+    infoWindow = new google.maps.InfoWindow();
+    service = new google.maps.places.PlacesService(map);
+
+    locateMe();
+  }
+
+  function locateMe() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const latlng = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        map.setCenter(latlng);
+
+        new google.maps.Marker({
+          position: latlng,
+          map,
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 9,
+            fillColor: "#4285F4",
+            fillOpacity: 1,
+            strokeColor: "#fff",
+            strokeWeight: 2,
+          },
+          title: "내 위치",
+          zIndex: 999,
+        });
+      },
+      () => {}
+    );
+  }
+
+  function clearMarkers() {
+    markers.forEach((m) => m.setMap(null));
+    markers = [];
+  }
+
+  function search() {
+    const type = document.getElementById("type-select").value;
+    const radius = parseInt(document.getElementById("radius-select").value);
+    const center = map.getCenter();
+
+    document.getElementById("status").textContent = "검색 중...";
+    document.getElementById("results").innerHTML = "";
+    clearMarkers();
+    infoWindow.close();
+
+    const request = {
+      location: center,
+      radius,
+      type: [type],
+    };
+
+    service.nearbySearch(request, (results, status) => {
+      if (status !== google.maps.places.PlacesServiceStatus.OK || !results.length) {
+        document.getElementById("status").textContent = "결과가 없어요. 지도를 이동한 뒤 다시 시도해보세요.";
+        return;
+      }
+
+      document.getElementById("status").textContent = `${results.length}개 발견`;
+      const container = document.getElementById("results");
+
+      results.forEach((place, i) => {
+        const marker = new google.maps.Marker({
+          position: place.geometry.location,
+          map,
+          title: place.name,
+          label: { text: String(i + 1), color: "white", fontSize: "11px" },
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 16,
+            fillColor: "#d32f2f",
+            fillOpacity: 0.9,
+            strokeColor: "#fff",
+            strokeWeight: 2,
+          },
+        });
+        markers.push(marker);
+
+        const card = document.createElement("div");
+        card.className = "place-card";
+        card.innerHTML = buildCard(place, i);
+
+        card.addEventListener("click", () => {
+          if (selectedCard) selectedCard.classList.remove("selected");
+          card.classList.add("selected");
+          selectedCard = card;
+          map.panTo(place.geometry.location);
+          map.setZoom(17);
+          showInfo(marker, place);
+        });
+
+        marker.addListener("click", () => card.click());
+        container.appendChild(card);
+      });
+    });
+  }
+
+  function buildCard(place, i) {
+    const stars = place.rating ? "⭐".repeat(Math.round(place.rating)) : "";
+    const rating = place.rating ? `${stars} ${place.rating} (${place.user_ratings_total || 0}개 리뷰)` : "평점 없음";
+    const isOpen = place.opening_hours?.isOpen?.();
+    const openTag = isOpen === true
+      ? `<span class="open yes">영업 중</span>`
+      : isOpen === false
+      ? `<span class="open no">영업 종료</span>`
+      : "";
+    const addr = place.vicinity || "";
+
+    return `
+      <h3>${i + 1}. ${place.name}</h3>
+      <div class="rating">${rating}</div>
+      <div class="info">${addr}</div>
+      ${openTag}
+    `;
+  }
+
+  function showInfo(marker, place) {
+    const isOpen = place.opening_hours?.isOpen?.();
+    const openText = isOpen === true ? "🟢 영업 중" : isOpen === false ? "🔴 영업 종료" : "";
+    infoWindow.setContent(`
+      <div style="max-width:220px;font-family:sans-serif">
+        <strong style="font-size:14px">${place.name}</strong><br/>
+        ${place.rating ? `⭐ ${place.rating} · ${place.user_ratings_total || 0}개 리뷰<br/>` : ""}
+        ${place.vicinity ? `<span style="font-size:12px;color:#555">${place.vicinity}</span><br/>` : ""}
+        ${openText ? `<span style="font-size:12px">${openText}</span>` : ""}
+      </div>
+    `);
+    infoWindow.open(map, marker);
+  }
+
+  document.getElementById("search-btn").addEventListener("click", search);
+</script>
+
+<script
+  src="https://maps.googleapis.com/maps/api/js?key=AIzaSyDV1pEVuFHkV_uZ1SLG6mZhB-IyOACXq8A&libraries=places&callback=initMap"
+  async defer
+></script>
+
+</body>
+</html>
